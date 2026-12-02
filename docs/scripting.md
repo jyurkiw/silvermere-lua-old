@@ -184,4 +184,5 @@ These are gaps in the first version (the War Mage and the Armsman):
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
+- The tier budgets are fixed, and `scripts.memory_mb` stops at 4096. Both are to become settings a sysop can raise (design/lua-integration-plan.md, "Later: limits in silvermere.toml").
 - Pets come next.
