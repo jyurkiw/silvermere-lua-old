@@ -2,6 +2,7 @@
 //! the crate's dependency graph is linked once rather than once per file. A new test file
 //! goes in the list below.
 
+mod armsman_weapons;
 mod budget;
 mod define;
 mod host;

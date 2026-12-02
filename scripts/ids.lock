@@ -3,5 +3,17 @@
 # number here so it is never given to another record.
 class armsman = 21
 class war_mage = 16
+item black_steel_chakram = 9009
+item dwarven_throwing_axe = 9007
+item glowing_throwing_axe = 9004
+item glowing_throwing_dagger = 9003
+item glowing_throwing_hammer = 9005
+item incineration_gavel = 9011
+item mithril_throwing_hammer = 9008
+item mithril_throwing_spike = 9006
+item mjolnir = 9010
+item throwing_axe = 9002
+item throwing_dagger = 9000
+item throwing_hammer = 9001
 text armsman_titles = 20001
 text war_mage_titles = 20000

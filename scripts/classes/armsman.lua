@@ -388,9 +388,13 @@ local function maneuver(word, fn)
         p:tell('You can\'t ' .. word .. ' for ' .. left .. ' more rounds.')
         return true
       end
-      if fn(p, rest) == false then
+      local res = fn(p, rest)
+      if res == false then
         -- nothing happened: the charge comes back
         state(p).cd[word][slot] = 0
+      elseif type(res) == 'number' then
+        -- a heavier maneuver (Mjolnir, the Gavel) takes longer to recover from
+        state(p).cd[word][slot] = state(p).cd[word][slot] + res
       end
       return true
     end,
@@ -430,7 +434,7 @@ function M.best_throw(p)
   for _, n in ipairs(p:carries()) do
     if n ~= p.weapon then
       local it = sm.item(n)
-      if it:has_tag('thrown') then
+      if it:has_tag('thrown') and not (it:has_tag('mjolnir') or it:has_tag('gavel')) then
         local dmg = (it.mindmg or 0) + (it.maxdmg or 0)
         if best == nil or dmg > best_dmg then best, best_dmg = n, dmg end
       end
@@ -439,12 +443,95 @@ function M.best_throw(p)
   return best
 end
 
-maneuver('throw', function(p)
+-- a throwing weapon in the pack named by THROW <item>: the first whose name starts with it
+function M.named_throw(p, word)
+  word = word:lower()
+  for _, n in ipairs(p:carries()) do
+    if n ~= p.weapon then
+      local it = sm.item(n)
+      if it:has_tag('thrown') and it.name:lower():sub(1, #word) == word then return n end
+    end
+  end
+  return nil
+end
+
+-- Mjolnir and the Incineration Gavel (design/Armsman.md, "Limited throwing weapons"). A
+-- plain THROW never picks them; THROW MJOLNIR or THROW INCINERATION does.
+M.MJOLNIR_EXTRA, M.GAVEL_EXTRA = 3, 4
+M.BURN_ROUNDS = 5
+
+local function landed(r) return r.outcome == 'hit' or r.outcome == 'nodamage' end
+local function roll(it, pct) return math.random(it.mindmg, it.maxdmg) * (100 + pct) // 100 end
+
+-- monsters the Gavel set burning: monster id -> { left = rounds, by = the thrower's session }
+M.burns = {}
+
+function M.throw_mjolnir(p, m, w)
+  local it = sm.item(w)
+  p:tell('You hurl Mjolnir, and lightning cracks through the room!')
+  p:say_room(p.name .. ' hurls a storm-grey hammer, and lightning cracks through the room!')
+  for _, foe_m in ipairs(p:monsters_here()) do
+    local name = foe_m.name
+    if name ~= nil then
+      -- the hammer's blow decides whether it lands; the lightning is the damage
+      if landed(p:extra_blow{ target = foe_m, weapon = w, damage_pct = -100 }) then
+        local dealt = foe_m:damage{ amount = roll(it, 150), element = 'lightning', by = p }
+        p:tell('Lightning strikes ' .. name .. ' for ' .. dealt .. ' damage!')
+      end
+    end
+  end
+  if m.name ~= nil then
+    m:stun(1)
+    p:tell(m.name .. ' reels, stunned!')
+  end
+  return M.MJOLNIR_EXTRA
+end
+
+function M.throw_gavel(p, m, w)
+  local it = sm.item(w)
+  local name = m.name
+  p:tell('You hurl the Incineration Gavel at ' .. name .. '!')
+  p:say_room(p.name .. ' hurls a smoking gavel at ' .. name .. '!')
+  if landed(p:extra_blow{ target = m, weapon = w, damage_pct = -100 }) then
+    local dealt = m:damage{ amount = roll(it, 100), element = 'fire', by = p }
+    p:tell('It strikes for ' .. dealt .. ' damage, and ' .. name .. ' bursts into flame!')
+    if m.name ~= nil then M.burns[m.id] = { left = M.BURN_ROUNDS, by = p.id } end
+  else
+    p:tell('It misses.')
+  end
+  return M.GAVEL_EXTRA
+end
+
+sm.on('round_tick', function()
+  for id, b in pairs(M.burns) do
+    local m = sm.monster(id)
+    if m.name == nil then
+      M.burns[id] = nil
+    else
+      local by = sm.player(b.by)
+      if by.name == nil then by = nil end
+      m:damage{ amount = math.random(15, 25), element = 'fire', by = by }
+      b.left = b.left - 1
+      if b.left <= 0 then M.burns[id] = nil end
+    end
+  end
+end)
+
+maneuver('throw', function(p, rest)
   local m = foe(p)
   if not m then p:tell('You aren\'t fighting anything to throw at.') return false end
-  local w = M.best_throw(p)
-  if w == nil then p:tell('You have nothing to throw.') return false end
-  local name = sm.item(w).name
+  local w
+  if rest ~= nil and rest ~= '' then
+    w = M.named_throw(p, rest)
+    if w == nil then p:tell('You have no ' .. rest .. ' to throw.') return false end
+  else
+    w = M.best_throw(p)
+    if w == nil then p:tell('You have nothing to throw.') return false end
+  end
+  local it = sm.item(w)
+  if it:has_tag('mjolnir') then return M.throw_mjolnir(p, m, w) end
+  if it:has_tag('gavel') then return M.throw_gavel(p, m, w) end
+  local name = it.name
   local r = p:extra_blow{ target = m, weapon = w }
   if r.outcome == 'hit' then
     p:tell('You throw your ' .. name .. ' at ' .. m.name .. ' for ' .. r.damage .. ' damage!')
@@ -471,7 +558,7 @@ sm.on('autocombat_round', function(p, m, spell)
     if foe_m.name ~= nil then
       local r = p:extra_blow{ target = foe_m }
       if r.outcome == 'hit' then
-        p:tell('  ' .. foe_m.name .. ' takes ' .. r.damage .. ' damage.')
+        p:tell('' .. foe_m.name .. ' takes ' .. r.damage .. ' damage.')
       end
     end
   end

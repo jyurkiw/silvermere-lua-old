@@ -16,6 +16,8 @@ use silvermere_types::ids::{ActiveMonsterId, ClassNo, ItemNo};
 const ARMSMAN: &str = include_str!("../../../scripts/classes/armsman.lua");
 const SHIELD: i32 = 67;
 const KNIFE: i32 = 9000;
+const MJOLNIR: i32 = 9001;
+const GAVEL: i32 = 9002;
 
 /// A hook after the Armsman's, recording the numbers of every blow it sees.
 const PROBE: &str = r#"
@@ -25,6 +27,8 @@ sm.on('fighter', function(att, def, a, d, mv)
                       hit = a.hit_pct, min = a.mindmg, max = a.maxdmg, dv = d.dv, dr = d.dr }
 end)
 sm.define.item{ id = 'throwing_knife', like = 100, tags = { 'thrown' } }
+sm.define.item{ id = 'mjolnir', like = 100, tags = { 'thrown', 'mjolnir' } }
+sm.define.item{ id = 'incineration_gavel', like = 100, tags = { 'thrown', 'gavel' } }
 "#;
 
 fn setup() -> World {
@@ -42,14 +46,29 @@ fn setup() -> World {
     let mut knife = w.items.get(&ItemNo(100)).unwrap().clone();
     knife.number = ItemNo(KNIFE);
     knife.name = "throwing knife".into();
-    w.items.insert(knife.number, knife);
+    w.items.insert(knife.number, knife.clone());
+    for (n, name, min, max) in [
+        (MJOLNIR, "Mjolnir", 12, 28),
+        (GAVEL, "Incineration Gavel", 10, 24),
+    ] {
+        let mut it = knife.clone();
+        it.number = ItemNo(n);
+        it.name = name.into();
+        it.mindmg = min;
+        it.maxdmg = max;
+        w.items.insert(it.number, it);
+    }
     w.script_setup = Some(Arc::new(ScriptSetup {
         sources: vec![
             ("classes/armsman.lua".into(), ARMSMAN.into()),
             ("zz_probe.lua".into(), PROBE.into()),
         ],
         memory: 16 * 1024 * 1024,
-        lock: IdLock::parse("class armsman = 21\nitem throwing_knife = 9000\n").unwrap(),
+        lock: IdLock::parse(
+            "class armsman = 21\nitem throwing_knife = 9000\nitem mjolnir = 9001\n\
+             item incineration_gavel = 9002\n",
+        )
+        .unwrap(),
     }));
     lua::start(&mut w).expect("the Armsman script starts");
     w
@@ -404,5 +423,118 @@ fn a_tactic_is_kept_with_the_character() {
     said(&mut w, id, "tactic aggressive");
     let account = w.session(id).unwrap().account.as_ref().unwrap().id;
     assert_eq!(w.script_state[&account]["tactic"], "sAggressive");
+    lua::stop();
+}
+
+/// The pack: the knife in slot 1 and `extra` in slot 2.
+fn pack(w: &mut World, id: SessionId, extra: i32) {
+    let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
+    c.items[1] = ItemNo(KNIFE);
+    c.itemuses[1] = -1;
+    c.items[2] = ItemNo(extra);
+    c.itemuses[2] = -1;
+}
+
+fn tough(w: &mut World) {
+    for m in w.active_monsters.values_mut() {
+        m.hp = 30000;
+        m.maxhp = 30000;
+    }
+}
+
+fn hp(w: &World, mon: ActiveMonsterId) -> i16 {
+    w.active_monsters
+        .values()
+        .find(|m| m.number == mon)
+        .unwrap()
+        .hp
+}
+
+#[test]
+fn a_plain_throw_never_picks_mjolnir_or_the_gavel() {
+    let mut w = setup();
+    let id = armsman(&mut w, "Kasimir", 10);
+    let _rat = spawn(&mut w, RAT, ARENA, 1);
+    execute_input(&mut w, id, "a rat", false);
+    pack(&mut w, id, MJOLNIR);
+    let out = said(&mut w, id, "throw");
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("You throw your throwing knife")),
+        "{out:?}"
+    );
+    rounds(&mut w, 2);
+    assert_eq!(
+        said(&mut w, id, "throw spear"),
+        vec!["You have no spear to throw."]
+    );
+    lua::stop();
+}
+
+#[test]
+fn mjolnir_strikes_every_foe_stuns_the_target_and_recovers_slowly() {
+    let mut w = setup();
+    let id = armsman(&mut w, "Kasimir", 10);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let other = spawn(&mut w, RAT, ARENA, 2);
+    tough(&mut w);
+    execute_input(&mut w, id, "a rat", false);
+    pack(&mut w, id, MJOLNIR);
+    let out = said(&mut w, id, "throw mjolnir");
+    assert!(
+        out.contains(&"You hurl Mjolnir, and lightning cracks through the room!".to_owned()),
+        "{out:?}"
+    );
+    let struck = out
+        .iter()
+        .filter(|l| l.starts_with("Lightning strikes giant rat for "))
+        .count() as i16;
+    assert!(struck >= 1, "{out:?}");
+    // 12-28 lightning, +150%: 30 to 70 for each foe struck
+    let lost = (30000 - hp(&w, rat)) + (30000 - hp(&w, other));
+    assert!(
+        (30 * struck..=70 * struck).contains(&lost),
+        "{lost} for {struck}"
+    );
+    assert!(
+        out.iter().any(|l| l.ends_with("reels, stunned!")),
+        "{out:?}"
+    );
+    assert_eq!(w.script_stuns.len(), 1);
+    // the throw's 2 rounds and Mjolnir's 3 more
+    assert_eq!(
+        said(&mut w, id, "throw"),
+        vec!["You can't throw for 5 more rounds."]
+    );
+    lua::stop();
+}
+
+#[test]
+fn the_gavel_sets_its_target_burning_for_five_rounds() {
+    let mut w = setup();
+    let id = armsman(&mut w, "Kasimir", 10);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    tough(&mut w);
+    execute_input(&mut w, id, "a rat", false);
+    pack(&mut w, id, GAVEL);
+    let out = said(&mut w, id, "throw incin");
+    assert!(
+        out.contains(&"You hurl the Incineration Gavel at giant rat!".to_owned()),
+        "{out:?}"
+    );
+    if out.iter().any(|l| l == "It misses.") {
+        assert_eq!(hp(&w, rat), 30000);
+    } else {
+        // 10-24 fire, +100%
+        let lost = 30000 - hp(&w, rat);
+        assert!((20..=48).contains(&lost), "{lost}");
+        let before = hp(&w, rat);
+        rounds(&mut w, 5);
+        let burned = before - hp(&w, rat);
+        assert!((5 * 15..=5 * 25).contains(&burned), "{burned}");
+        let after = hp(&w, rat);
+        rounds(&mut w, 1);
+        assert_eq!(hp(&w, rat), after, "the fire is out");
+    }
     lua::stop();
 }
