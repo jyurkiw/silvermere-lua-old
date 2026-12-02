@@ -63,6 +63,7 @@ mod lua_host;
 mod lua_items;
 mod lua_loot;
 mod lua_saved;
+mod lua_war_mage;
 mod m2_fight;
 mod make_character;
 mod monster_casting;

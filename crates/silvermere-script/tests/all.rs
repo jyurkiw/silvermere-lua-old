@@ -10,3 +10,4 @@ mod memory;
 mod random;
 mod sandbox;
 mod support;
+mod war_mage;

@@ -866,6 +866,8 @@ fn player_field(
         "cha" => int(i64::from(p.cha)),
         "evil" => int(i64::from(p.evil)),
         "spellcast" => int(i64::from(p.spellcast)),
+        // the possessive pronoun combat lines use: his, her or its
+        "his" => crate::combat::possessive_pronoun(Some(p)).into_lua(lua),
         "exp" => int(i64::from(p.exp)),
         "weapon" => int(i64::from(p.weapon.0)),
         _ => Ok(Value::Nil),
