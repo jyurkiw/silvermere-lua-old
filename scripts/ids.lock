@@ -1,5 +1,7 @@
 # Numbers chosen for the scripts' record names. Keep this file with the scripts:
 # a character's class and items are stored by number. A removed name keeps its
 # number here so it is never given to another record.
+class armsman = 21
 class war_mage = 16
+text armsman_titles = 20001
 text war_mage_titles = 20000
